@@ -1,4 +1,5 @@
 #include <json-c/json.h>
+#include "userdata.hpp"
 
 #include <signal.h>
 #include <sys/types.h>
@@ -349,21 +350,30 @@ bool RunCLICommand(const std::string &home,
   return false;
 }
 
-bool WaitForControlAPI(const std::string &home, std::string &error) {
+bool WaitForControlAPI(const std::string &home, bool wait_for_daemon,
+                       std::string &error) {
+  using Clock = std::chrono::steady_clock;
   const std::string token = home + "/authtoken.secret";
   std::string output;
   int result = -1;
-  for (int attempt = 0; attempt < 100; ++attempt) {
+  auto next_report = Clock::now() + std::chrono::seconds(10);
+  for (;;) {
     if (std::filesystem::exists(token)) {
       result = RunCommandCapture(CLI(home, {"info"}), output);
       if (result == 0)
         return true;
     }
+    if (Clock::now() >= next_report) {
+      error = CommandFailure("ZeroTier control API did not become ready",
+                             result, std::move(output));
+      if (!wait_for_daemon)
+        return false;
+      std::cerr << "onekvm-zerotier-controller: still waiting for the daemon: "
+                << error << '\n';
+      next_report = Clock::now() + std::chrono::seconds(30);
+    }
     std::this_thread::sleep_for(std::chrono::milliseconds(100));
   }
-  error = CommandFailure("ZeroTier control API did not become ready", result,
-                         std::move(output));
-  return false;
 }
 
 void PrintJSON(json_object *response) {
@@ -456,27 +466,37 @@ std::set<std::string> ReadManagedIDs(const std::string &path,
 bool WriteManagedIDs(const std::string &path,
                      const std::vector<std::string> &ids,
                      std::string_view description, std::string &error) {
-  if (ids.empty()) {
-    std::error_code remove_error;
-    std::filesystem::remove(path, remove_error);
+  std::string contents;
+  for (const auto &id : ids)
+    contents += id + '\n';
+  std::string previous;
+  if (ReadFile(path, true, previous, error) && previous == contents)
     return true;
-  }
-  std::ofstream output(path, std::ios::trunc);
-  if (!output) {
-    error = "write managed ZeroTier " + std::string(description);
-    return false;
-  }
-  for (const std::string &id : ids)
-    output << id << '\n';
-  if (!output) {
-    error = "write managed ZeroTier " + std::string(description);
-    return false;
-  }
-  return true;
+  if (withOneKVMUserdataWrite(path, [&] {
+        std::error_code filesystem_error;
+        if (ids.empty()) {
+          std::filesystem::remove(path, filesystem_error);
+          return !filesystem_error;
+        }
+        const std::string temporary = path + ".tmp-" + std::to_string(getpid());
+        std::ofstream output(temporary, std::ios::trunc);
+        output << contents;
+        output.close();
+        if (output) {
+          std::filesystem::rename(temporary, path, filesystem_error);
+          if (!filesystem_error)
+            return true;
+        }
+        std::filesystem::remove(temporary, filesystem_error);
+        return false;
+      }))
+    return true;
+  error = "write managed ZeroTier " + std::string(description);
+  return false;
 }
 
 int RunDaemon(std::string &error);
-int Apply(std::string &error);
+int Apply(std::string &error, bool wait_for_daemon = false);
 
 int WaitPid(pid_t pid) {
   int status = 0;
@@ -507,18 +527,36 @@ int Service(std::string &error) {
   const pid_t daemon = Spawn(RunDaemon, error);
   if (daemon < 0)
     return 1;
-  const pid_t apply = Spawn(Apply, error);
-  if (apply > 0)
-    WaitPid(apply);
-  int status = 0;
-  while (waitpid(daemon, &status, 0) < 0) {
-    if (errno != EINTR) {
+  pid_t apply = Spawn([](std::string &child_error) {
+    return Apply(child_error, true);
+  }, error);
+  if (apply < 0) {
+    kill(daemon, SIGTERM);
+    WaitPid(daemon);
+    return 1;
+  }
+  for (;;) {
+    int status = 0;
+    const pid_t child = waitpid(-1, &status, 0);
+    if (child < 0 && errno == EINTR)
+      continue;
+    if (child < 0) {
       error = "wait: " + std::string(std::strerror(errno));
       return 1;
     }
+    if (child == apply) {
+      apply = -1;
+      continue;
+    }
+    if (child == daemon) {
+      if (apply > 0) {
+        kill(apply, SIGTERM);
+        WaitPid(apply);
+      }
+      error = "zerotier-one exited";
+      return WIFEXITED(status) ? WEXITSTATUS(status) : 1;
+    }
   }
-  error = "zerotier-one exited";
-  return WIFEXITED(status) ? WEXITSTATUS(status) : 1;
 }
 
 int RunDaemon(std::string &error) {
@@ -536,7 +574,7 @@ int RunDaemon(std::string &error) {
         "-p" + std::to_string(settings.port), home});
 }
 
-int Apply(std::string &error) {
+int Apply(std::string &error, bool wait_for_daemon) {
   Settings settings;
   if (!LoadSettings(false, settings, error))
     return 1;
@@ -545,7 +583,7 @@ int Apply(std::string &error) {
   // The token survives a daemon restart.  Its presence therefore does not
   // prove that the new local control endpoint is accepting requests yet.
   // Wait for an actual CLI round trip before applying joins and options.
-  if (!WaitForControlAPI(home, error))
+  if (!WaitForControlAPI(home, wait_for_daemon, error))
     return 1;
 
   const std::set<std::string> previous =

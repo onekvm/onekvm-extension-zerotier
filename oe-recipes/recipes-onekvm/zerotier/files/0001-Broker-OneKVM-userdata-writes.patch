@@ -1,0 +1,74 @@
+Subject: [PATCH] Broker ZeroTier userdata writes on OneKVM
+
+Persist scoped state changes atomically while holding the userdata broker
+lease. Preserve standalone daemon behavior outside the extension's home.
+
+Upstream-Status: Inappropriate [OneKVM integration]
+
+--- a/osdep/OSUtils.cpp
++++ b/osdep/OSUtils.cpp
+@@ -6,6 +6,7 @@
+  * https://www.zerotier.com/
+  */
+ 
++#include "userdata.hpp"
+ #include "../node/Constants.hpp"
+ #include "../node/Utils.hpp"
+ 
+@@ -317,6 +318,15 @@
+ 
+ bool OSUtils::writeFile(const char* path, const void* buf, unsigned int len)
+ {
++#ifdef __linux__
++	if (usesOneKVMUserdata(path)) {
++		std::string previous;
++		if (OSUtils::readFile(path, previous) && previous.size() == len &&
++			(!len || memcmp(previous.data(), buf, len) == 0))
++			return true;
++		return writeOneKVMUserdataFile(path, buf, len);
++	}
++#endif
+ 	FILE* f = fopen(path, "wb");
+ 	if (f) {
+ 		if ((long)fwrite(buf, 1, len, f) != (long)len) {
+--- a/service/OneService.cpp
++++ b/service/OneService.cpp
+@@ -5,6 +5,8 @@
+  * (c) ZeroTier, Inc.
+  * https://www.zerotier.com/
+  */
++
++#include "userdata.hpp"
+ 
+ #include <algorithm>
+ #include <exception>
+@@ -3826,6 +3828,14 @@
+ 				}
+ 			}
+ 
++#ifdef __linux__
++			if (usesOneKVMUserdata(p)) {
++				if (!writeOneKVMUserdataFile(p, data, len, dirname))
++					fprintf(stderr, "WARNING: unable to persist state in %s" ZT_EOL_S, p);
++				return;
++			}
++#endif
++
+ 			f = fopen(p, "wb");
+ 			if ((! f) && (dirname[0])) {   // create subdirectory if it does not exist
+ 				OSUtils::mkdir(dirname);
+@@ -3843,6 +3853,14 @@
+ 			}
+ 		}
+ 		else {
++#ifdef __linux__
++			if (usesOneKVMUserdata(p)) {
++				if (OSUtils::fileExists(p) &&
++					!withOneKVMUserdataWrite(p, [&] { return unlink(p) == 0 || errno == ENOENT; }))
++					fprintf(stderr, "WARNING: unable to remove state from %s" ZT_EOL_S, p);
++				return;
++			}
++#endif
+ 			OSUtils::rm(p);
+ 		}
+ 	}

@@ -24,7 +24,7 @@ run_copied() {
     ONEKVM_EXTENSION_DATA="$test_root/data" \
     ONEKVM_ZEROTIER_CLI="$test_root/bin/zerotier-cli" \
     ONEKVM_ZEROTIER_ONE="$test_root/bin/zerotier-one" \
-        "$test_root/bin/onekvm-zerotier-controller" "$@"
+        timeout "${ONEKVM_TEST_TIMEOUT:-25}" "$test_root/bin/onekvm-zerotier-controller" "$@"
 }
 cat >"$test_root/bin/zerotier-cli" <<'EOF'
 #!/bin/sh
@@ -55,6 +55,36 @@ grep -q 'deorbit deadbeef00' "$test_root/data/cli.log"
 grep -q 'orbit a09acf0235 a09acf0235' "$test_root/data/cli.log"
 test "$(cat "$test_root/data/managed-network")" = '8056c2e21c000001'
 test "$(cat "$test_root/data/managed-moon")" = 'a09acf0235'
+
+# The daemon may start its control plane after the short manual apply deadline.
+cat >"$test_root/bin/zerotier-one" <<'EOF'
+#!/bin/sh
+sleep 12
+touch "$ONEKVM_EXTENSION_DATA/ready"
+while [ ! -s "$ONEKVM_EXTENSION_DATA/managed-network" ]; do
+    sleep 0.1
+done
+EOF
+cat >"$test_root/bin/zerotier-cli" <<'EOF'
+#!/bin/sh
+case " $* " in
+    *' info '*) test -f "$ONEKVM_EXTENSION_DATA/ready" ;;
+    *) exit 0 ;;
+esac
+EOF
+chmod +x "$test_root/bin/zerotier-one" "$test_root/bin/zerotier-cli"
+printf '%s\n' '{"networks_json":"[\"8056c2e21c000003\"]","moons_json":"[]","port":9993,"allow_managed":true,"allow_global":false,"allow_default":false,"allow_dns":false}' >"$test_root/config/config.json"
+: >"$test_root/data/managed-network"
+run_copied --service 2>"$test_root/delayed-service"
+grep -q 'still waiting for the daemon' "$test_root/delayed-service"
+test "$(cat "$test_root/data/managed-network")" = '8056c2e21c000003'
+
+# If the daemon exits first, the service stops its pending apply immediately.
+rm "$test_root/data/ready"
+printf '%s\n' '#!/bin/sh' 'sleep 0.2' 'exit 7' >"$test_root/bin/zerotier-one"
+result=0
+ONEKVM_TEST_TIMEOUT=3 run_copied --service || result=$?
+test "$result" = 7
 
 # Public status includes the local node ID as well as joined network details.
 cat >"$test_root/bin/zerotier-cli" <<'EOF'

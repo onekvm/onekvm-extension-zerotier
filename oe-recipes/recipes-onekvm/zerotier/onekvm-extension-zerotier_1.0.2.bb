@@ -17,6 +17,7 @@ ONEKVM_COMPONENT_SRCREV ??= ""
 SRC_URI = "\
     ${ONEKVM_COMPONENT_GIT_URI};name=extension;destsuffix=extension \
     git://github.com/zerotier/ZeroTierOne.git;protocol=https;nobranch=1;name=upstream;destsuffix=zerotier-one \
+    file://0001-Broker-OneKVM-userdata-writes.patch;patchdir=../zerotier-one \
 "
 SRCREV_extension = "${ONEKVM_COMPONENT_SRCREV}"
 SRCREV_upstream = "fc5c3ec22090b5b2a0f274e863651fe9ca489bf4"
@@ -42,7 +43,8 @@ FILES:zerotier-one = "\
     ${bindir}/zerotier-one \
     ${bindir}/zerotier-cli \
 "
-RDEPENDS:${PN} += "zerotier-one onekvm-kernel-module-tun"
+RDEPENDS:${PN} += "zerotier-one onekvm-zerotier-state-write onekvm-kernel-module-tun"
+RPROVIDES:zerotier-one += "onekvm-zerotier-state-write"
 RREPLACES:zerotier-one += "${PN}-runtime (<= 1.0.2-r1)"
 RCONFLICTS:zerotier-one += "${PN}-runtime (<= 1.0.2-r1)"
 INSANE_SKIP:${PN}-dbg += "buildpaths"
@@ -58,7 +60,7 @@ do_compile() {
     # Network membership is managed by the controller; desktop OIDC is unused.
     oe_runmake -C ${ONEKVM_ZEROTIER_SOURCE} one ZT_SSO_SUPPORTED=0 \
         CC="${CC}" CXX="${CXX}" AR="${AR}" \
-        CFLAGS="${CFLAGS}" CXXFLAGS="${CXXFLAGS}" LDFLAGS="${LDFLAGS}" \
+        CFLAGS="${CFLAGS}" CXXFLAGS="${CXXFLAGS} -I${ONEKVM_EXTENSION_SOURCE}/src" LDFLAGS="${LDFLAGS}" \
         DEFS="-DZT_ONE_NO_ROOT_CHECK"
 }
 do_compile[dirs] = "${B}"
