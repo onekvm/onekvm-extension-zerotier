@@ -43,7 +43,7 @@ FILES:zerotier-one = "\
     ${bindir}/zerotier-one \
     ${bindir}/zerotier-cli \
 "
-RDEPENDS:${PN} += "zerotier-one onekvm-zerotier-state-write onekvm-kernel-module-tun"
+RDEPENDS:${PN} += "zerotier-one onekvm-zerotier-state-write onekvm-kernel-module-tun onekvm-extension-dedicated-account"
 RPROVIDES:zerotier-one += "onekvm-zerotier-state-write"
 RREPLACES:zerotier-one += "${PN}-runtime (<= 1.0.2-r1)"
 RCONFLICTS:zerotier-one += "${PN}-runtime (<= 1.0.2-r1)"
