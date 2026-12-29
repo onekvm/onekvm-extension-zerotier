@@ -67,6 +67,8 @@ jobs:
           body: |
             This pull request was opened by the daily ZeroTier release check.
 
+            The upstream release notes are https://github.com/zerotier/ZeroTierOne/releases/tag/${{ needs.check.outputs.version }}.
+
             It updates the pinned ZeroTier One client version and upstream source revision. The OneKVM extension package version remains unchanged.
 
             Please review the upstream build and package changes before merging.
