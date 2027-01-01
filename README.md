@@ -6,6 +6,8 @@ Connect OneKVM to one or more ZeroTier networks without adding ZeroTier One to
 the base image. The extension provides the lifecycle controller and settings
 page, while OpenEmbedded packages the upstream client with the extension.
 
+When automatic storage mode is active, enabling ZeroTier keeps user data writable. Disable the extension to release its write access. Stopping the client alone retains this access.
+
 > **Build note:** This repository contains extension sources only. Release
 > packages are built by the OpenEmbedded recipes in `onekvm-distro`; this
 > repository does not provide a standalone release build.
